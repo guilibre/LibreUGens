@@ -1,0 +1,64 @@
+CLASS:: LibreRingMod
+SUMMARY:: Analog diode bridge ring modulator
+CATEGORIES:: UGens>RingMods+Modulators
+
+DESCRIPTION::
+Physics-based simulation of a four-diode bridge ring modulator circuit. Each diode is modeled with exponential I-V characteristics, bulk resistance, and slight mismatch between the four diodes — producing the asymmetries and DC offset characteristics of real hardware. Both carrier and modulator pass through matched lowpass and highpass filter pairs before the bridge, and the output passes through a highpass to remove any residual DC.
+
+CLASSMETHODS::
+
+METHOD:: ar
+
+ARGUMENT:: carrier
+Carrier signal. Audio or control rate.
+
+ARGUMENT:: modulator
+Modulator signal. Audio or control rate.
+
+ARGUMENT:: diodeBias
+Thermal voltage parameter controlling diode threshold (default: 0.1). Lower values make the diodes conduct more easily, increasing the ring modulation effect. Higher values soften the threshold and introduce more even-order harmonics. Audio or control rate.
+
+ARGUMENT:: leakthrough
+Amount of carrier signal added directly to the output (default: 0). Simulates imperfect transformer balancing; small values add the characteristic carrier bleed of vintage hardware. Audio or control rate.
+
+ARGUMENT:: lpfFreq
+Cutoff frequency in Hz of the pre-bridge lowpass filters applied to both carrier and modulator (default: 18000). Bandlimits the inputs before the nonlinearity. Clamped to at most 0.49 × the sample rate. Cannot be modulated after creation.
+
+ARGUMENT:: hpfFreq
+Cutoff frequency in Hz of the pre-bridge highpass filters and the output DC-blocking highpass (default: 20). Cannot be modulated after creation.
+
+ARGUMENT:: mul
+Output multiplier.
+
+ARGUMENT:: add
+Output offset.
+
+RETURNS:: An audio-rate UGen.
+
+EXAMPLES::
+
+code::
+s.boot;
+
+// Classic ring modulation — two sines
+{ LibreRingMod.ar(SinOsc.ar(440), SinOsc.ar(330)) * 0.4 }.play
+
+// Voice through a carrier
+(
+{
+    var voice = SoundIn.ar(0);
+    LibreRingMod.ar(voice, SinOsc.ar(300), diodeBias: 0.05) * 0.5
+}.play
+)
+
+// Carrier bleed for vintage character
+{ LibreRingMod.ar(SinOsc.ar(200), SinOsc.ar(150), leakthrough: 0.1) * 0.4 }.play
+
+// Sweep diode bias for changing timbral character
+(
+{
+    var bias = LFSaw.kr(0.1).range(0.01, 0.5);
+    LibreRingMod.ar(SinOsc.ar(440), SinOsc.ar(220), diodeBias: bias) * 0.3
+}.play
+)
+::

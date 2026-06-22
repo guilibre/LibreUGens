@@ -1,0 +1,47 @@
+CLASS:: LibreFM
+SUMMARY:: Self-feedback FM oscillator solved exactly per sample
+CATEGORIES:: UGens>Oscillators
+
+DESCRIPTION::
+Single-operator FM oscillator where the output modulates itself. The implicit equation code::y = sin(phase + feedback * y):: is solved exactly every sample. For code::|feedback| <= 1:: it has a single solution. Above that it can have several, and the oscillator follows the one closest to its previous output sample, so the waveform stays continuous until that solution disappears and then jumps to the nearest remaining one. This produces a waveform that goes from a sine (feedback = 0) towards a sawtooth near feedback = 1, and into progressively wilder shapes with discontinuities (and their aliasing) beyond it.
+
+CLASSMETHODS::
+
+METHOD:: ar
+
+ARGUMENT:: freq
+Frequency in Hz. Audio or control rate.
+
+ARGUMENT:: feedback
+Self-modulation depth. 0 produces a pure sine; values approaching 1 tend towards a sawtooth; beyond 1 the waveform gains discontinuities (see DESCRIPTION). Negative values give the same waveform reversed in time and inverted (e.g. the sawtooth ramps the other way). Audio or control rate.
+
+ARGUMENT:: mul
+Output multiplier.
+
+ARGUMENT:: add
+Output offset.
+
+RETURNS:: An audio-rate UGen.
+
+EXAMPLES::
+
+code::
+s.boot;
+
+// Pure sine
+{ LibreFM.ar(440) * 0.3 }.play
+
+// Slow feedback sweep — sine to harmonic to chaotic
+{ LibreFM.ar(220, Line.kr(0, 2, 10)) * 0.3 }.play
+
+// Audio-rate feedback modulation for timbral movement
+{ LibreFM.ar(440, SinOsc.kr(0.2).range(0, 1.5)) * 0.3 }.play
+
+// Frequency modulated by another LibreFM
+(
+{
+    var mod = LibreFM.ar(110, 0.5) * 200;
+    LibreFM.ar(440 + mod, 0.8) * 0.3
+}.play
+)
+::

@@ -1,0 +1,85 @@
+CLASS:: LibreCrash
+SUMMARY:: Impact and metallic noise synthesizer using feedback, allpass diffusion and phase distortion
+CATEGORIES:: UGens>PhysicalModels
+
+DESCRIPTION::
+Percussive impact synthesizer designed for metallic and noise-based sounds — crashes, hi-hats, bells, industrial textures. Signal flow: a feedback loop reads from a circular buffer with Perlin-noise-modulated fractional delay (each instance has its own noise, seeded from the server's random generator, so two crashes never move in lockstep), passes through a DelayAllpass diffusor, then through a PhaseDistortion stage (a 4-sample buffer modulated by an amplitude envelope), and feeds back into the loop attenuated by code::atk::. An excitation signal is mixed into the feedback write point.
+
+CLASSMETHODS::
+
+METHOD:: ar
+
+ARGUMENT:: exc
+Excitation signal. Typically an impulse or short noise burst to trigger the resonance.
+
+ARGUMENT:: atk
+Feedback attenuation factor (default: 0.98). Controls how much energy is retained each cycle. Clamped to -1–1. Values close to 1 produce long metallic ring; lower values damp rapidly; negative values invert the feedback polarity. Cannot be modulated after creation.
+
+ARGUMENT:: fb
+Feedback buffer length in seconds (default: 0.02). Sets the size of the circular delay buffer, which determines the fundamental resonant period. At least 1 sample. Cannot be modulated after creation.
+
+ARGUMENT:: ap_sh
+Allpass sharpness — the code::g:: coefficient of the DelayAllpass (0–1, default: 0.9). Higher values increase diffusion and density. Cannot be modulated after creation.
+
+ARGUMENT:: ap_dec
+Allpass decay factor applied to each write into the allpass buffer (0–1, default: 0.98). Cannot be modulated after creation.
+
+ARGUMENT:: ap_del
+Allpass delay time in seconds (default: 0.031). Sets the delay line length of the allpass diffusor; at least 1 sample. Cannot be modulated after creation.
+
+ARGUMENT:: env_atk
+Attack time in seconds for the PhaseDistortion amplitude envelope follower (default: 0.01). Cannot be modulated after creation.
+
+ARGUMENT:: env_rel
+Release time in seconds for the PhaseDistortion amplitude envelope follower (default: 0.01). Cannot be modulated after creation.
+
+ARGUMENT:: mul
+Output multiplier.
+
+ARGUMENT:: add
+Output offset.
+
+RETURNS:: An audio-rate UGen.
+
+EXAMPLES::
+
+code::
+s.boot;
+
+// Basic crash hit
+{ LibreCrash.ar(Impulse.ar(1)) * 0.4 }.play
+
+// Short metallic tick
+(
+{
+    LibreCrash.ar(
+        Impulse.ar(4),
+        atk: 0.92,
+        fb: 0.005,
+        ap_del: 0.01
+    ) * 0.5
+}.play
+)
+
+// Long shimmering crash
+(
+{
+    LibreCrash.ar(
+        Impulse.ar(0.5),
+        atk: 0.999,
+        fb: 0.04,
+        ap_sh: 0.95,
+        ap_dec: 0.995,
+        ap_del: 0.05
+    ) * 0.3
+}.play
+)
+
+// Hi-hat pattern
+(
+{
+    var trig = Dust.ar(8);
+    LibreCrash.ar(trig, atk: 0.85, fb: 0.003, ap_del: 0.005) * 0.4
+}.play
+)
+::

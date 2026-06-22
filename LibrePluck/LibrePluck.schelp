@@ -1,0 +1,121 @@
+CLASS:: LibrePluck
+SUMMARY:: Karplus-Strong plucked string with modal body resonance
+CATEGORIES:: UGens>PhysicalModels
+RELATED:: Classes/Pluck
+
+DESCRIPTION::
+Physical model of a plucked string based on Karplus-Strong synthesis. The string is implemented as a dual waveguide (nut-to-pick and pick-to-bridge paths) with per-path biquad filter chains for dispersion and damping control. The string output feeds a modal body resonator — a bank of bandpass filters that simulates the acoustic resonances of an instrument body.
+
+CLASSMETHODS::
+
+METHOD:: ar
+
+ARGUMENT:: excitation
+Input signal used to excite the string. Typically an impulse or noise burst. Audio rate.
+
+ARGUMENT:: freq
+Fundamental frequency in Hz. Determines the delay line lengths (rounded to whole samples at the oversampled rate, compensated for the filters' group delay). Values below code::minFreq:: are raised to it. Audio or control rate.
+
+ARGUMENT:: attenuation
+Per-sample gain applied to each delay buffer write (0–1). Controls how quickly the string decays. Values close to 1 produce long sustain; lower values damp the string faster. Audio or control rate.
+
+ARGUMENT:: minFreq
+Minimum frequency in Hz (default: 20). Sets the maximum delay line length allocated at instantiation. Cannot be modulated after creation.
+
+ARGUMENT:: pickPosition
+Pick position as a fraction of the string length (0.01–0.99, default: 0.8). Controls the ratio between the two waveguide paths, affecting the spectral content. Audio or control rate.
+
+ARGUMENT:: oversampling
+Integer oversampling factor (default: 4, range 1–16). Fixed at instantiation. The string runs at code::oversampling * sampleRate::. Higher values improve pitch accuracy at low frequencies but increase CPU cost proportionally.
+
+ARGUMENT:: bodyModes
+Array of body resonator mode specifications: code::[[freq, Q, amp], ...]::. Each triplet defines one bandpass resonator. If nil or empty, the body stage is bypassed and the raw string output is passed through. Fixed at instantiation.
+
+ARGUMENT:: filterSpecArray
+Array of four filter chains for the waveguide sections code::[p2b, b2p, p2n, n2p]::. Each element is an array of code::[freq, Q]:: pairs. The p2b and p2n paths use allpass filters; b2p and n2p use lowpass filters. Filter frequencies are clamped to at most 0.49 × the oversampled rate and Q to at least 0.001. If nil, no filters are applied. Fixed at instantiation.
+
+ARGUMENT:: mul
+Output multiplier.
+
+ARGUMENT:: add
+Output offset.
+
+RETURNS:: An audio-rate UGen.
+
+EXAMPLES::
+
+code::
+s.boot;
+
+// Basic pluck with impulse excitation
+(
+{
+    LibrePluck.ar(
+        excitation: Impulse.ar(1),
+        freq: 220,
+        attenuation: 0.999
+    ) * 0.5
+}.play
+)
+
+// Pitch glide
+(
+{
+    LibrePluck.ar(
+        excitation: Impulse.ar(2),
+        freq: Line.ar(110, 440, 4),
+        attenuation: 0.9995
+    ) * 0.5
+}.play
+)
+
+// With body resonances (guitar-like modes)
+(
+{
+    LibrePluck.ar(
+        excitation: Impulse.ar(1),
+        freq: 330,
+        attenuation: 0.999,
+        bodyModes: [
+            [100,  20, 0.9],
+            [200,  30, 0.7],
+            [400,  25, 0.5],
+            [600,  15, 0.4],
+            [900,  10, 0.3],
+            [1300, 8,  0.2],
+        ]
+    ) * 0.3
+}.play
+)
+
+// With dispersion filters on the string
+(
+{
+    var filterSpec = [
+        [[8000, 0.7], [16000, 0.5]], // p2b: allpass chain
+        [[14000, 1.0]],              // b2p: lowpass
+        [[8000, 0.7], [16000, 0.5]], // p2n: allpass chain
+        [[14000, 1.0]],              // n2p: lowpass
+    ];
+    LibrePluck.ar(
+        excitation: Impulse.ar(1),
+        freq: 440,
+        attenuation: 0.9998,
+        filterSpecArray: filterSpec
+    ) * 0.5
+}.play
+)
+
+// Attenuation as audio-rate envelope for pick attack
+(
+{
+    var trig = Impulse.ar(2);
+    var att = EnvGen.ar(Env.perc(0.001, 0.5, 1, -4), trig).linlin(0, 1, 0.99, 0.9999);
+    LibrePluck.ar(
+        excitation: trig,
+        freq: 660,
+        attenuation: att
+    ) * 0.4
+}.play
+)
+::

@@ -1,0 +1,97 @@
+CLASS:: LibreGranular
+SUMMARY:: Real-time granular sampler with Hann envelope
+CATEGORIES:: UGens>Granular
+
+DESCRIPTION::
+Live granular synthesizer that continuously records an input signal into a circular ring buffer and dispatches grains on trigger. Each grain reads from the buffer at a configurable offset and speed, with a Hann window amplitude envelope (code::0.5 * (1 - cos(2π * progress))::). Grains are allocated from a fixed pool; if all slots are active when a trigger arrives it is silently dropped. Grain durations are automatically shortened when needed so a grain never reads across the write position (see code::offset::).
+
+CLASSMETHODS::
+
+METHOD:: ar
+
+ARGUMENT:: sig
+Input signal to record into the ring buffer. Audio or control rate.
+
+ARGUMENT:: gate
+When positive, recording into the ring buffer is active (default: 1). Set to 0 to freeze the buffer and granulate a static snapshot: the write position stops advancing, so offsets stay relative to the last recorded sample. When recording resumes, the input fades in over about 10 ms. Audio or control rate.
+
+ARGUMENT:: trig
+Trigger signal. A grain is spawned on each positive zero crossing. Audio or control rate.
+
+ARGUMENT:: offset
+Read offset from the current write position in seconds (default: 0.1). Determines how far back in the buffer each grain begins reading. Clamped between 1 sample and the buffer length. For forward grains faster than 1, the duration is shortened so the grain never overtakes the write position. For reverse grains (negative speed), reading starts this far behind the newest sample and the duration is shortened so the grain never wraps past the oldest one. Audio or control rate.
+
+ARGUMENT:: duration
+Grain duration in seconds (default: 0.1). Audio or control rate.
+
+ARGUMENT:: speed
+Grain playback speed as a ratio (default: 1). Values above 1 play faster; values below 1 slower; negative values play in reverse. Audio or control rate.
+
+ARGUMENT:: maxGrains
+Maximum number of simultaneously active grains (default: 8, range 1–128). Fixed at instantiation. CPU cost grows with the number of grains actually playing, not with this limit.
+
+ARGUMENT:: bufSize
+Ring buffer size in seconds (default: 2, minimum 0.01). Fixed at instantiation. Rounded up to a power-of-two number of samples, at most 2^20 (about 21 s at 48 kHz). Must be large enough to accommodate the largest offset plus grain duration you intend to use.
+
+RETURNS:: An audio-rate UGen.
+
+EXAMPLES::
+
+code::
+s.boot;
+
+// Live granular processing of microphone input
+(
+{
+    LibreGranular.ar(
+        sig: SoundIn.ar(0),
+        trig: Impulse.ar(20),
+        offset: 0.2,
+        duration: 0.1,
+        speed: 1
+    ) * 0.5
+}.play
+)
+
+// Freeze and scrub
+(
+{
+    var sig = SinOsc.ar(LFSaw.kr(0.1).range(200, 800));
+    LibreGranular.ar(
+        sig: sig,
+        gate: ToggleFF.kr(Impulse.kr(1)),
+        trig: Impulse.ar(30),
+        offset: LFNoise1.kr(0.3).range(0.05, 0.5),
+        duration: 0.08
+    ) * 0.4
+}.play
+)
+
+// Reverse grains
+(
+{
+    LibreGranular.ar(
+        sig: SoundIn.ar(0),
+        trig: Impulse.ar(15),
+        offset: 0.3,
+        duration: 0.15,
+        speed: -1
+    ) * 0.5
+}.play
+)
+
+// Dense cloud with randomized parameters
+(
+{
+    LibreGranular.ar(
+        sig: SoundIn.ar(0),
+        trig: Dust.ar(40),
+        offset: LFNoise1.kr(1).range(0.05, 1.5),
+        duration: LFNoise1.kr(0.5).range(0.03, 0.2),
+        speed: LFNoise0.kr(2).range(0.5, 2),
+        maxGrains: 16,
+        bufSize: 4
+    ) * 0.3
+}.play
+)
+::

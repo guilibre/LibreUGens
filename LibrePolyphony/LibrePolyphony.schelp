@@ -1,0 +1,157 @@
+CLASS:: LibrePolyphony
+SUMMARY:: Turns a monophonic melody into real-time 4-voice (SATB) harmony
+CATEGORIES:: UGens>Analysis
+
+DESCRIPTION::
+Analyzes a monophonic audio signal (e.g. a voice or melodic instrument) and generates a 4-voice harmonization of it in real time: the melody itself plus three algorithmically generated accompaniment voices, together forming a soprano/alto/tenor/bass texture.
+
+The melody doesn't have to be a soprano part: a register tracker continuously and automatically classifies which of the 4 roles the input best matches (by comparing a smoothed estimate of its recent pitch against each role's typical range, with hysteresis so it doesn't flicker between roles near a boundary; the role can only change on the first onset after the gate releases, so voices never swap roles mid-phrase) and generates the other 3 around it, always keeping the standard soprano >= alto >= tenor >= bass ordering. A tenor singing their own part will get a generated soprano and alto above them and a generated bass below, instead of the melody always being forced into the top slot.
+
+The processing pipeline, per control block:
+
+numberedlist::
+## A real-time pitch tracker (YIN: cumulative mean normalized difference + parabolic interpolation) estimates the melody's frequency from the audio input, with an RMS amplitude gate.
+## Onset detection distinguishes a genuine new note from continuous vibrato/glide on a sustained note: a pitch more than 50 cents away from the current note becomes a candidate, and is only accepted once it has stayed within 50 cents of itself for code::onsetStability:: seconds. The current note's reference follows the center of a vibrato, but never by more than 35 cents from where the note was accepted, so vibrato up to about +-45 cents doesn't re-trigger while a slow glide still does once it has moved far enough; the stability requirement filters out wide vibrato and isolated octave errors. The first note after the gate has released is also an onset, even if it repeats the previous pitch. A repeated note at the same pitch is an onset too, when the level drops to less than half (6 dB) and then quickly at least doubles again; slow swells and moderate tremolo don't count, but a very deep tremolo re-attacks. Silences shorter than code::holdTime:: don't release the gate, so brief pauses (e.g. a breath) don't cut the note.
+## An automatic key detector maintains a decaying pitch-class histogram and correlates it against the 24 Krumhansl-Schmuckler major/minor key profiles, continuously tracking the most likely tonic and mode (major/minor only). Until it has heard enough notes to decide (about three), the harmony assumes C major; set code::key:: and code::mode:: if you know the key, and the detector is bypassed.
+## On each confirmed onset, every chord that can harmonize the melody note becomes a candidate:
+list::
+## a diatonic note gives the triads holding it as root, third or fifth (diminished triads included, at a high cost), plus V7 when the note is the seventh of V. In minor keys V is major (harmonic minor) unless the melody sings the natural 7th degree, and the leading tone is harmonized by V;
+## a chromatic note gives a secondary dominant that has the note as its major third (e.g. F# in C major gives D major, V/V), used only when its target is a diatonic degree with a non-diminished triad; otherwise a chord borrowed from the parallel mode that contains it (e.g. Bb in C major gives Bb major, bVII of C minor);
+## if none of those fits (e.g. a chromatic note in a natural minor key), a major triad rooted on the melody note is used as a chromatic fallback so every onset still produces a complete voicing.
+::
+Each candidate is scored on scale-degree preference (I, IV, V cheapest; iii and diminished triads expensive), the functional transition from the current chord (tonic/subdominant/dominant; e.g. V to I is cheap, V to IV expensive, a secondary dominant should reach its target and a V7 should resolve to a tonic-function chord), the melody's position in the chord (root preferred), and how far the generated voices would have to move. Keeping the current chord earns a bonus of code::chordInertia::, which sets the harmonic rhythm: notes that fit the current chord tend to keep it. After code::maxChordTime:: seconds on one chord it must change, even in the middle of a held note, as long as another chord can harmonize that note.
+## The 3 non-melody roles are placed by an exhaustive search over octave-transposed chord tones that fit each role's register, minimizing total movement (in cents) from the previous chord while requiring the root and third to sound, and avoiding voice crossing and parallel fifths/octaves relative to the previous chord. In a V7 the fifth is omitted and the seventh is never doubled, since the melody carries it. The search relaxes those constraints in stages (parallel motion, then completeness, then crossing) so it always returns a valid voicing. Two soft costs also shape the voicing (and, through it, the chord choice): spacing wider than an octave between soprano and alto or alto and tenor, and inversions (root in the bass is free, the third costs a little, the fifth or seventh more). The inversion cost applies when the melody itself is the bass too, so the planner prefers chords whose root is the sung bass note.
+::
+
+There is no look-ahead: each choice only knows the current chord and key. The melody's own output always reflects the measured pitch as-is. If a role's shifted register contains no chord tone at all, that voice takes the chord tone closest to the register's center, transposed by octaves, so a voice never outputs 0 Hz.
+
+Each of the 4 roles (soprano, alto, tenor, bass) has a base register (soprano A3-A5, alto F3-D5, tenor C3-A4, bass E2-E4) that all shift together to follow wherever the melody is actually singing: a smoothed estimate of the melody's recent register (an exponential moving average of pitch, updated once per confirmed note, see code::registerSmoothing::) is compared against the current role's center to compute the shift, clamped to +-1.5 octaves so a pitch-tracker glitch can't send the harmony to an absurd register. Whichever output slot matches the currently detected role always reflects the melody's own tracked frequency unclamped (not snapped to the role's range), even between onsets (so vibrato/glide on the live melody voice still comes through); the other 3 slots only update at note onsets.
+
+All four voices share one gate, which stays at 1 across legato notes and only releases after code::holdTime:: of silence. To re-attack envelopes on each note, each voice also has a trigger output that is 1 for one control block on an onset. The melody voice triggers on every onset. A generated voice triggers only when its frequency changed (common tones held between chords don't re-attack), except after a release, when all four trigger.
+
+CLASSMETHODS::
+
+METHOD:: kr
+
+All arguments except code::minFreq:: can be modulated while the synth runs (e.g. from a control or another kr UGen). Changes to the harmony settings (code::chordInertia::, code::maxChordTime::, code::key::, code::mode::) are heard from the next chord decision (a note onset, or code::maxChordTime:: running out).
+
+ARGUMENT:: sig
+Monophonic input signal to track (e.g. a microphone or melodic instrument). Must be audio rate: any other rate throws an error when the SynthDef is built.
+
+ARGUMENT:: ampThresh
+Linear RMS amplitude below which the input is treated as silence (default: 0.02).
+
+ARGUMENT:: minFreq
+Lower bound in Hz of the pitch tracker's search range (default: 80). Sets the analysis window size (roughly 2 periods of code::minFreq::, so lower values trade latency for low-note accuracy) and sizes an internal ring buffer. Fixed at instantiation.
+
+ARGUMENT:: maxFreq
+Upper bound in Hz of the pitch tracker's search range (default: 1100). Never goes below code::minFreq::.
+
+ARGUMENT:: holdTime
+Seconds of continuous silence tolerated before all four gates release (default: 0.15). Pauses shorter than this don't cut the note. The tracker itself needs roughly 50 ms to notice that the sound has stopped, so the actual pause is that much longer.
+
+ARGUMENT:: keyDecay
+Time constant in seconds for the key-detection histogram's exponential decay (default: 8.0). Longer values give a more stable key estimate across a whole phrase; shorter values adapt faster to modulations.
+
+ARGUMENT:: registerSmoothing
+Roughly how many recent notes the melody-register tracker averages over (default: 6) before the alto/tenor/bass ranges fully follow a sustained change in where the melody is singing. Lower values follow register changes faster but are more easily thrown off by a single stray high/low note; higher values are steadier but slower to adapt.
+
+ARGUMENT:: onsetStability
+Seconds a new pitch must stay stable (within 50 cents) before it is accepted as a note onset (default: 0.03). Higher values reject vibrato and pitch-tracker glitches more firmly but delay the harmony and gates by that amount; 0 accepts a new pitch on the first frame.
+
+ARGUMENT:: chordInertia
+Cost bonus for keeping the current chord when the new melody note belongs to it (default: 1.0). 0 always takes the best-scoring chord, so harmony can change on every note; higher values keep chords longer.
+
+ARGUMENT:: maxChordTime
+Seconds after which the current chord can no longer be kept (default: 0, disabled: the harmony only moves on note onsets). If the melody is holding a note at that point, the chord changes under it: the generated voices that move re-attack, the melody voice does not. A note that only one chord can harmonize (most chromatic notes) keeps its chord.
+
+ARGUMENT:: key
+Tonic as a pitch class (0 = C ... 11 = B; MIDI note numbers also work, taken modulo 12). Any negative value (default: -1) or nil detects the key automatically. The detector keeps listening in the background, so going back to a negative value resumes from an up-to-date estimate.
+
+ARGUMENT:: mode
+0 = major (default), 1 = minor. Only used when code::key:: is set.
+
+RETURNS::
+An array of 18 control-rate signals: code::[freqSoprano, gateSoprano, trigSoprano, freqAlto, gateAlto, trigAlto, freqTenor, gateTenor, trigTenor, freqBass, gateBass, trigBass, tonic, mode, chordRoot, chordQuality, confidence, melodyRole]::.
+
+The last 6 describe the analysis:
+definitionlist::
+## tonic || Tonic as a pitch class (0 = C ... 11 = B): the one given in code::key::, or the detected one, which is -1 until enough notes have been heard to decide.
+## mode || 0 = major, 1 = minor, or -1 until a key is decided.
+## chordRoot || Pitch class of the current chord's root, or -1 before the first chord.
+## chordQuality || 0 = major, 1 = minor, 2 = diminished, 3 = dominant seventh, or -1 before the first chord.
+## confidence || Pitch-tracker confidence from 0 to 1 (1 minus the YIN dip) of the latest analysis frame; 0 when unvoiced.
+## melodyRole || Which slot carries the live melody: 0 = soprano, 1 = alto, 2 = tenor, 3 = bass, or -1 before the first note.
+::
+Key and chord hold their last values through silences. Before the first note, each voice's frequency is the center of its register (never 0 Hz) with its gate at 0. The slots are always in this fixed soprano/alto/tenor/bass order, but which one carries the live (unclamped) melody and which 3 are generated depends on the automatically detected role — see code::melodyRole:: and DESCRIPTION.
+
+METHOD:: voices
+Same arguments as link::#*kr::, but returns the outputs by name in an link::Classes/Event:: instead of by position:
+code::
+h = LibrePolyphony.voices(sig);
+h.soprano.freq; h.soprano.gate; h.soprano.trig; // also alto, tenor, bass
+h.all;                                          // the four voices as an array
+h.tonic; h.mode; h.chord.root; h.chord.quality;
+h.confidence; h.melodyRole;
+::
+If code::sig:: is an array, returns an array of such Events, one per channel.
+
+EXAMPLES::
+
+code::
+s.boot;
+
+// 4-voice harmonization of a microphone input, each voice as a simple sine
+(
+{
+    var h = LibrePolyphony.voices(SoundIn.ar(0));
+    [h.soprano, h.alto, h.tenor, h.bass].collect { |v|
+        SinOsc.ar(v.freq) * v.gate
+    } * 0.2
+}.play;
+)
+
+// only the 3 generated voices: mute the slot that doubles the singer
+(
+{
+    var h = LibrePolyphony.voices(SoundIn.ar(0));
+    Mix(h.all.collect { |v, i|
+        SinOsc.ar(v.freq) * Lag.kr(v.gate * (h.melodyRole - i).abs.min(1), 0.02)
+    }) * 0.1
+}.play;
+)
+
+// envelopes that re-attack on each note: gate sustains, trig re-triggers
+(
+{
+    var h = LibrePolyphony.voices(SoundIn.ar(0));
+    var env = { |gate, trig|
+        EnvGen.kr(Env.adsr(0.01, 0.1, 0.7, 0.2), gate * (1 - trig))
+    };
+    Mix(h.all.collect { |v| SinOsc.ar(v.freq) * env.(v.gate, v.trig) }) * 0.2
+}.play;
+)
+
+// known key (F# major), with the harmonic rhythm controlled live
+(
+x = { |inertia = 1|
+    var h = LibrePolyphony.voices(SoundIn.ar(0), chordInertia: inertia, key: 6, mode: 0);
+    Mix(h.all.collect { |v| SinOsc.ar(v.freq) * v.gate }) * 0.1
+}.play;
+)
+x.set(\inertia, 0); // chords may change on every note
+x.set(\inertia, 3); // chords are held as long as possible
+
+// inspect what the detector is doing, voice by voice
+(
+{
+    var h = LibrePolyphony.voices(SoundIn.ar(0));
+    h.soprano.freq.poll(h.soprano.trig, "soprano freq");
+    h.alto.freq.poll(h.alto.trig, "alto freq");
+    h.tenor.freq.poll(h.tenor.trig, "tenor freq");
+    h.bass.freq.poll(h.bass.trig, "bass freq");
+    h.melodyRole.poll(h.soprano.trig + h.bass.trig, "melody role");
+    Silent.ar(1)
+}.play;
+)
+::
